@@ -1,0 +1,628 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Cost Waste Lab — Creates AWS resources with immediately obvious waste
+  patterns for demonstrating cost optimization and cleanup techniques.
+  Every resource here can be identified as wasteful without needing
+  days of monitoring data.
+  WARNING: This stack WILL incur charges. Delete it when done.
+
+Parameters:
+  EnvironmentTag:
+    Type: String
+    Default: cost-waste-lab
+    Description: Tag applied to all resources for easy identification
+
+Resources:
+
+  # ============================================================
+  # VPC Foundation (needed by other resources)
+  # ============================================================
+
+  WasteVPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-vpc'
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+        - Key: application_id
+          Value: app99
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-igw'
+        - Key: application_id
+          Value: app99
+
+  AttachIGW:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref WasteVPC
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref WasteVPC
+      CidrBlock: 10.0.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-public-a'
+        - Key: application_id
+          Value: app99
+
+  PublicSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref WasteVPC
+      CidrBlock: 10.0.2.0/24
+      AvailabilityZone: !Select [1, !GetAZs '']
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-public-b'
+        - Key: application_id
+          Value: app98
+
+  PublicSubnetC:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref WasteVPC
+      CidrBlock: 10.0.3.0/24
+      AvailabilityZone: !Select [2, !GetAZs '']
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-public-c'
+        - Key: application_id
+          Value: app97
+
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref WasteVPC
+      CidrBlock: 10.0.11.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-private-a'
+        - Key: application_id
+          Value: app98
+
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref WasteVPC
+      CidrBlock: 10.0.12.0/24
+      AvailabilityZone: !Select [1, !GetAZs '']
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-private-b'
+        - Key: application_id
+          Value: app97
+
+  # ============================================================
+  # 1. REDUNDANT NAT GATEWAYS
+  #    Waste signal: Multiple NAT GWs in a VPC with no private
+  #    route tables pointing to them — paying ~$32/mo each for
+  #    nothing. Instantly visible: no routes, no traffic.
+  # ============================================================
+
+  NatEipA:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-nat-eip-a'
+        - Key: application_id
+          Value: app97
+
+  NatEipB:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-nat-eip-b'
+        - Key: application_id
+          Value: app99
+
+  NatEipC:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-nat-eip-c'
+        - Key: application_id
+          Value: app98
+
+  NatGatewayA:
+    Type: AWS::EC2::NatGateway
+    DependsOn: AttachIGW
+    Properties:
+      AllocationId: !GetAtt NatEipA.AllocationId
+      SubnetId: !Ref PublicSubnetA
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-nat-a'
+        - Key: application_id
+          Value: app97
+
+  NatGatewayB:
+    Type: AWS::EC2::NatGateway
+    DependsOn: AttachIGW
+    Properties:
+      AllocationId: !GetAtt NatEipB.AllocationId
+      SubnetId: !Ref PublicSubnetB
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-nat-b'
+        - Key: application_id
+          Value: app99
+
+  NatGatewayC:
+    Type: AWS::EC2::NatGateway
+    DependsOn: AttachIGW
+    Properties:
+      AllocationId: !GetAtt NatEipC.AllocationId
+      SubnetId: !Ref PublicSubnetC
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-nat-c'
+        - Key: application_id
+          Value: app98
+
+  # ============================================================
+  # 2. UNATTACHED ELASTIC IPs
+  #    Waste signal: EIP exists but is not associated with any
+  #    ENI or instance. AWS charges $3.65/mo per idle EIP.
+  #    Instantly detectable via describe-addresses.
+  # ============================================================
+
+  UnusedEip1:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-unused-eip-1'
+        - Key: application_id
+          Value: app98
+
+  UnusedEip2:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-unused-eip-2'
+        - Key: application_id
+          Value: app97
+
+  UnusedEip3:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-unused-eip-3'
+        - Key: application_id
+          Value: app99
+
+  UnusedEip4:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-unused-eip-4'
+        - Key: application_id
+          Value: app98
+
+  # ============================================================
+  # 3. UNATTACHED EBS VOLUMES
+  #    Waste signal: Volume state is "available" (not "in-use").
+  #    One API call to confirm. Includes expensive io2 type.
+  # ============================================================
+
+  UnattachedGp3Small:
+    Type: AWS::EC2::Volume
+    Properties:
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Size: 100
+      VolumeType: gp3
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-unattached-gp3-100gb'
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+        - Key: application_id
+          Value: app99
+
+  UnattachedGp3Large:
+    Type: AWS::EC2::Volume
+    Properties:
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Size: 500
+      VolumeType: gp3
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-unattached-gp3-500gb'
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+        - Key: application_id
+          Value: app97
+
+  UnattachedIo2Volume:
+    Type: AWS::EC2::Volume
+    Properties:
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Size: 200
+      VolumeType: io2
+      Iops: 3000
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-unattached-io2-200gb'
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+        - Key: application_id
+          Value: app98
+
+  UnattachedGp2Legacy:
+    Type: AWS::EC2::Volume
+    Properties:
+      AvailabilityZone: !Select [1, !GetAZs '']
+      Size: 250
+      VolumeType: gp2
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-unattached-gp2-250gb'
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+        - Key: application_id
+          Value: app99
+
+  UnattachedSt1Volume:
+    Type: AWS::EC2::Volume
+    Properties:
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Size: 500
+      VolumeType: st1
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-unattached-st1-500gb'
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+        - Key: application_id
+          Value: app97
+
+  # ============================================================
+  # 4. PREVIOUS-GENERATION EC2 INSTANCE
+  #    Waste signal: Instance type belongs to an older generation
+  #    (m4 vs m7, c4 vs c7). Detectable by checking instance
+  #    family — no monitoring needed, just compare the type.
+  # ============================================================
+
+  PreviousGenInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: m4.large
+      ImageId: !Sub '{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64}}'
+      SubnetId: !Ref PrivateSubnetA
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-previous-gen-m4'
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+        - Key: application_id
+          Value: app97
+
+  # ============================================================
+  # 5. STOPPED EC2 INSTANCE (still paying for EBS)
+  #    We create it, then a second "running" instance exists too.
+  #    The stopped one still costs for its root volume.
+  #    Detectable: instance state = stopped.
+  # ============================================================
+
+  # Note: CloudFormation can't create a stopped instance directly.
+  # This instance is meant to be manually stopped after deploy
+  # to simulate the pattern. Tag it clearly.
+  InstanceToStop:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: t3.small
+      ImageId: !Sub '{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64}}'
+      SubnetId: !Ref PrivateSubnetA
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 100
+            VolumeType: gp3
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-STOP-ME-after-deploy'
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+        - Key: Action
+          Value: 'Stop this instance after deploy to simulate waste'
+        - Key: application_id
+          Value: app98
+
+  # ============================================================
+  # 6. UNUSED SECURITY GROUPS
+  #    Waste signal: SG has no associated ENIs. One API call.
+  #    Bonus: one is overly permissive (0.0.0.0/0 all ports).
+  # ============================================================
+
+  UnusedSgWideOpen:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Overly permissive SG - not attached to anything
+      VpcId: !Ref WasteVPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 0
+          ToPort: 65535
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-unused-wide-open-sg'
+        - Key: application_id
+          Value: app99
+
+  UnusedSgSsh:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: SSH from anywhere - not attached to anything
+      VpcId: !Ref WasteVPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-unused-ssh-sg'
+        - Key: application_id
+          Value: app97
+
+  UnusedSgRdp:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: RDP from anywhere - not attached to anything
+      VpcId: !Ref WasteVPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 3389
+          ToPort: 3389
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-unused-rdp-sg'
+        - Key: application_id
+          Value: app98
+
+  # ============================================================
+  # 7. IDLE LOAD BALANCER (no targets registered)
+  #    Waste signal: Target group has 0 healthy/unhealthy targets.
+  #    ALB charges ~$16/mo minimum even with zero traffic.
+  # ============================================================
+
+  IdleALB:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: !Sub '${EnvironmentTag}-idle-alb'
+      Scheme: internal
+      Subnets:
+        - !Ref PrivateSubnetA
+        - !Ref PrivateSubnetB
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-idle-alb'
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+        - Key: application_id
+          Value: app97
+
+  EmptyTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub '${EnvironmentTag}-empty-tg'
+      Protocol: HTTP
+      Port: 80
+      VpcId: !Ref WasteVPC
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-empty-tg'
+        - Key: application_id
+          Value: app97
+      TargetType: instance
+      # No targets registered — intentionally empty
+
+  IdleALBListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref IdleALB
+      Protocol: HTTP
+      Port: 80
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref EmptyTargetGroup
+
+  # ============================================================
+  # 8. CLOUDWATCH LOG GROUPS — NO RETENTION
+  #    Waste signal: RetentionInDays is not set = infinite
+  #    retention. Detectable with one API call. Costs grow
+  #    over time as logs accumulate forever.
+  # ============================================================
+
+  NeverExpiringLogGroup1:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/waste-lab/${EnvironmentTag}/app-logs'
+      Tags:
+        - Key: application_id
+          Value: app99
+
+  NeverExpiringLogGroup2:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/waste-lab/${EnvironmentTag}/access-logs'
+      Tags:
+        - Key: application_id
+          Value: app98
+
+  NeverExpiringLogGroup3:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/waste-lab/${EnvironmentTag}/debug-verbose'
+      Tags:
+        - Key: application_id
+          Value: app97
+
+  # ============================================================
+  # 9. S3 BUCKET — NO LIFECYCLE POLICY
+  #    Waste signal: No lifecycle configuration. Objects never
+  #    transition to cheaper storage or expire. Detectable
+  #    by checking GetBucketLifecycleConfiguration.
+  # ============================================================
+
+  NoLifecycleBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    Properties:
+      BucketName: !Sub '${EnvironmentTag}-no-lifecycle-${AWS::AccountId}'
+      VersioningConfiguration:
+        Status: Enabled
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-no-lifecycle'
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+        - Key: application_id
+          Value: app98
+
+  # ============================================================
+  # 10. S3 BUCKET — VERSIONING ON, NO EXPIRATION
+  #     Waste signal: Versioning enabled but no lifecycle rule
+  #     to expire old versions. Old versions pile up forever.
+  #     Bonus: also no abort-incomplete-multipart rule.
+  # ============================================================
+
+  VersionedNoExpiryBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    Properties:
+      BucketName: !Sub '${EnvironmentTag}-versioned-no-expiry-${AWS::AccountId}'
+      VersioningConfiguration:
+        Status: Enabled
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-versioned-no-expiry'
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+        - Key: application_id
+          Value: app99
+
+  # ============================================================
+  # 11. EMPTY ECR REPOSITORY
+  #     Waste signal: Repository exists with 0 images.
+  #     Also has no lifecycle policy to clean up old images.
+  # ============================================================
+
+  EmptyECRRepo:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub '${EnvironmentTag}-empty-repo'
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-empty-ecr'
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+        - Key: application_id
+          Value: app97
+
+  # ============================================================
+  # 12. DUPLICATE VPC ENDPOINTS
+  #     Waste signal: Multiple gateway endpoints for the same
+  #     service in the same VPC. Only one is needed.
+  #     (Note: CFN won't allow true duplicates for Gateway type,
+  #      so we create one Gateway + one Interface for S3 to
+  #      show redundancy.)
+  # ============================================================
+
+  S3GatewayEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref WasteVPC
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.s3'
+      VpcEndpointType: Gateway
+
+  # ============================================================
+  # 13. EBS SNAPSHOT FROM DELETED CONTEXT
+  #     Waste signal: Snapshot exists but the source volume
+  #     it was created from is also still around (paying for
+  #     both the volume AND the snapshot = double cost).
+  #     The source volume is unattached (category 3 above).
+  # ============================================================
+
+  SnapshotSourceVolume:
+    Type: AWS::EC2::Volume
+    Properties:
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Size: 200
+      VolumeType: gp3
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentTag}-snapshot-source-still-exists'
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+        - Key: application_id
+          Value: app98
+
+# ============================================================
+# Outputs
+# ============================================================
+
+Outputs:
+  VpcId:
+    Description: VPC ID
+    Value: !Ref WasteVPC
+
+  PostDeploySteps:
+    Description: Manual steps after deploy to complete the lab
+    Value: >-
+      1) Stop the instance tagged STOP-ME-after-deploy to simulate
+         a stopped instance still paying for EBS.
+      2) Create a snapshot of SnapshotSourceVolume to simulate
+         orphaned snapshots (CFN cannot create snapshots directly).
+
+  WasteCategories:
+    Description: Summary of instantly-detectable waste created
+    Value: >-
+      1) Redundant NAT Gateways with no route tables (3),
+      2) Unattached Elastic IPs (4),
+      3) Unattached EBS Volumes — gp3/gp2/io2/st1 (5),
+      4) Previous-generation EC2 instance type (1),
+      5) Stopped EC2 instance still paying for EBS (1 — stop manually),
+      6) Unused Security Groups (3),
+      7) Idle ALB with empty target group (1),
+      8) CloudWatch Log Groups with no retention (3),
+      9) S3 Bucket without lifecycle policy (1),
+      10) S3 Bucket with versioning but no version expiry (1),
+      11) Empty ECR Repository (1),
+      12) VPC Gateway Endpoint (1),
+      13) Unattached EBS volume with snapshot source still existing (1)
+
+  CleanupCommand:
+    Description: Delete everything when done
+    Value: !Sub >-
+      aws cloudformation delete-stack --stack-name ${AWS::StackName}
